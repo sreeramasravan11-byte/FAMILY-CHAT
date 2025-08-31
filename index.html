@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Family Chat</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin:0; padding:0;
+      display:flex; flex-direction:column;
+      height:100vh;
+      background:#f4f4f4;
+    }
+
+    /* Header Bar */
+    #header {
+      background:#075E54;
+      color:white;
+      padding:12px;
+      font-size:18px;
+      font-weight:bold;
+      text-align:center;
+    }
+
+    /* Chat window */
+    #chat {
+      flex:1;
+      overflow-y:auto;
+      padding:10px;
+      display:flex;
+      flex-direction:column;
+      gap:6px;
+    }
+
+    /* Rows & bubbles */
+    .message-row { display:flex; }
+    .message-row.mine { justify-content:flex-end; }
+    .message-row.theirs { justify-content:flex-start; }
+
+    .bubble {
+      max-width:70%;
+      padding:10px;
+      border-radius:10px;
+      word-wrap:break-word;
+      background:#fff;
+      border:1px solid #ddd;
+    }
+    .message-row.mine .bubble {
+      background:#dcf8c6;
+      border-color:#cfe9b8;
+    }
+
+    .system {
+      text-align:center;
+      font-style:italic;
+      color:gray;
+      font-size:0.95em;
+      margin:4px 0;
+    }
+
+    /* Footer input area */
+    #form {
+      display:flex;
+      gap:6px;
+      padding:10px;
+      background:#eee;
+      align-items:center;
+    }
+    #input {
+      flex:1;
+      padding:10px;
+      border-radius:6px;
+      border:1px solid #ccc;
+      font-size:16px;
+    }
+    #fileInput { display:none; }
+    .btn {
+      padding:10px 12px;
+      border:none;
+      border-radius:6px;
+      background:#128C7E;
+      color:#fff;
+      font-weight:bold;
+      cursor:pointer;
+    }
+    .btn.icon {
+      background:#25D366;
+      padding:8px 10px;
+      font-size:18px;
+    }
+
+    /* Emoji picker (simple) */
+    #emojiPicker {
+      display:none;
+      background:#fff;
+      border-top:1px solid #ddd;
+      padding:8px 10px;
+      font-size:22px;
+      line-height:1.8;
+      user-select:none;
+    }
+    #emojiPicker span { cursor:pointer; margin:0 6px; }
+
+    /* Login popup */
+    #loginModal {
+      position:fixed;
+      inset:0;
+      background:rgba(0,0,0,0.7);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      z-index:10;
+    }
+    #loginBox {
+      background:#fff;
+      padding:20px;
+      border-radius:10px;
+      text-align:center;
+      width:320px;
+    }
+    #loginBox input {
+      width:100%;
+      padding:10px;
+      border:1px solid #ccc;
+      border-radius:6px;
+      margin:6px 0 12px;
+    }
+    #status {
+      font-size:0.9em;
+      color:gray;
+      text-align:center;
+      padding:6px 8px;
+      min-height:22px;
+    }
+
+    /* Media inside bubbles */
+    .bubble img { max-width:200px; border-radius:6px; display:block; }
+    .bubble video { max-width:220px; border-radius:6px; display:block; }
+    .bubble a { color:#0645AD; word-break:break-all; }
+  </style>
+</head>
+<body>
+  <!-- Login Popup -->
+  <div id="loginModal">
+    <div id="loginBox">
+      <h3>Enter your name</h3>
+      <input id="nameInput" placeholder="Your name" />
+      <p><b>THIS NAME WILL APPEAR WHEN YOU CHAT</b></p>
+      <input id="roomInput" placeholder="Room name" />
+      <button class="btn" onclick="joinChat()">Join</button>
+    </div>
+  </div>
+
+  <!-- Header bar -->
+  <div id="header">Family Chat</div>
+
+  <!-- Chat area -->
+  <div id="chat"></div>
+  <div id="status"></div>
+
+  <!-- Footer input -->
+  <form id="form">
+    <button type="button" class="btn icon" id="emojiBtn" title="Emoji">😊</button>
+    <input id="input" autocomplete="off" placeholder="Type a message..." />
+    <input type="file" id="fileInput" />
+    <button type="button" class="btn icon" id="attachBtn" title="Attach">📎</button>
+    <button class="btn" type="submit">Send</button>
+  </form>
+
+  <!-- Simple emoji row -->
+  <div id="emojiPicker">
+    <span>😀</span><span>😂</span><span>😍</span><span>😎</span><span>😮</span>
+    <span>😢</span><span>😡</span><span>🙏</span><span>👍</span><span>🎉</span>
+    <span>❤️</span><span>🔥</span><span>👏</span><span>🙌</span><span>✨</span>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    let user = "";
+    let room = "";
+    let isTyping = false;
+    let typingTimer = null;
+    const TYPING_IDLE_MS = 1200;
+
+    const header = document.getElementById("header");
+    const loginModal = document.getElementById("loginModal");
+    const chat = document.getElementById("chat");
+    const status = document.getElementById("status");
+    const form = document.getElementById("form");
+    const input = document.getElementById("input");
+    const fileInput = document.getElementById("fileInput");
+    const emojiBtn = document.getElementById("emojiBtn");
+    const emojiPicker = document.getElementById("emojiPicker");
+    const attachBtn = document.getElementById("attachBtn");
+
+    function joinChat() {
+      user = document.getElementById("nameInput").value.trim();
+      room = document.getElementById("roomInput").value.trim() || "default";
+      if (!user) return alert("Enter name!");
+
+      socket.emit("join room", { room, user });
+      loginModal.style.display = "none";
+      header.textContent = "Room: " + room;
+    }
+
+    // --- Send text (NO local echo; avoid duplicates) ---
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+
+      socket.emit("chat message", { room, user, msg: text });
+      input.value = "";
+
+      // stop typing right after sending
+      if (isTyping) {
+        isTyping = false;
+        socket.emit("typing", { room, user, isTyping: false });
+      }
+      clearTimeout(typingTimer);
+    });
+
+    // --- Typing with debounce (accurate) ---
+    input.addEventListener("input", () => {
+      const hasText = input.value.length > 0;
+      if (hasText && !isTyping) {
+        isTyping = true;
+        socket.emit("typing", { room, user, isTyping: true });
+      }
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => {
+        if (isTyping) {
+          isTyping = false;
+          socket.emit("typing", { room, user, isTyping: false });
+        }
+      }, TYPING_IDLE_MS);
+    });
+
+    // --- Attach button triggers file picker ---
+    attachBtn.addEventListener("click", () => fileInput.click());
+
+    // --- Upload file to server then broadcast (NO local echo) ---
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const res = await fetch("/upload", { method: "POST", body: formData });
+        const data = await res.json(); // {filePath, fileName, isImage}
+
+        socket.emit("file share", {
+          room,
+          user,
+          filePath: data.filePath,
+          fileName: data.fileName,
+          isImage: data.isImage,
+        });
+      } catch (e) {
+        console.error("Upload failed", e);
+        alert("Upload failed");
+      } finally {
+        fileInput.value = "";
+      }
+    });
+
+    // --- Incoming chat messages ---
+    socket.on("chat message", ({ user: u, msg }) => {
+      addMessage(u, msg, u === user);
+      if (u !== user && "vibrate" in navigator) {
+        navigator.vibrate([180, 80, 180]);
+      }
+    });
+
+    // --- Incoming files ---
+    socket.on("file share", ({ user: u, filePath, fileName, isImage }) => {
+      addFile(u, filePath, fileName, isImage, u === user);
+      if (u !== user && "vibrate" in navigator) {
+        navigator.vibrate([180, 80, 180]);
+      }
+    });
+
+    // --- Typing indicator from others ---
+    socket.on("typing", ({ user: u, isTyping }) => {
+      status.textContent = isTyping ? `${u} is typing...` : "";
+    });
+
+    // --- Online/Offline status messages ---
+    socket.on("user status", ({ user: u, status: s }) => {
+      const div = document.createElement("div");
+      div.className = "system";
+      div.textContent = `${u} is ${s}`;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    });
+
+    // --- Helpers to render bubbles (each on its own row) ---
+    function addMessage(u, msg, mine) {
+      const row = document.createElement("div");
+      row.className = "message-row " + (mine ? "mine" : "theirs");
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = `${u}: ${msg}`;
+
+      row.appendChild(bubble);
+      chat.appendChild(row);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function addFile(u, filePath, fileName, isImage, mine) {
+      const row = document.createElement("div");
+      row.className = "message-row " + (mine ? "mine" : "theirs");
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+
+      if (isImage) {
+        bubble.innerHTML = `<b>${u}:</b><br><img src="${filePath}" alt="image" />`;
+      } else if (/\.(mp4|webm|ogg)$/i.test(filePath)) {
+        bubble.innerHTML = `<b>${u}:</b><br><video src="${filePath}" controls></video>`;
+      } else {
+        bubble.innerHTML = `<b>${u}:</b> <a href="${filePath}" download="${fileName}">📎 ${fileName}</a>`;
+      }
+
+      row.appendChild(bubble);
+      chat.appendChild(row);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    // --- Emoji picker toggle/insert ---
+    emojiBtn.addEventListener("click", () => {
+      emojiPicker.style.display = emojiPicker.style.display === "none" ? "block" : "none";
+    });
+    emojiPicker.addEventListener("click", (e) => {
+      if (e.target.tagName === "SPAN") {
+        input.value += e.target.textContent;
+        input.focus();
+        // trigger typing state
+        const ev = new Event("input");
+        input.dispatchEvent(ev);
+      }
+    });
+  </script>
+</body>
+</html>
+
+
+
+
+
+
